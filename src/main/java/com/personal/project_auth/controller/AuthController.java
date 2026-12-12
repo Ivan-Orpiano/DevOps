@@ -9,12 +9,18 @@ import com.personal.project_auth.exception.UserAlreadyExistsException;
 import com.personal.project_auth.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import org.springframework.security.core.AuthenticationException;
+import io.jsonwebtoken.JwtException;
 
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
+@Slf4j
 public class AuthController {
     private final AuthService authService;
 
@@ -26,7 +32,8 @@ public class AuthController {
         } catch (UserAlreadyExistsException e) {
             return ResponseEntity.badRequest().body(new AuthResponse(e.getMessage(), false));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(new AuthResponse("Signup failed: " + e.getMessage(), false));
+            log.error("Signup failed for {}", request.getEmail(), e);
+            return ResponseEntity.internalServerError().body(new AuthResponse("Signup failed. Please try again later.", false));
         }
     }
 
@@ -37,8 +44,14 @@ public class AuthController {
             return ResponseEntity.ok(new AuthResponse("OTP verified successfully! Account is now active.", true));
         } catch (InvalidOtpException e) {
             return ResponseEntity.badRequest().body(new AuthResponse(e.getMessage(), false));
+        } catch (JwtException e) {
+            // This should not happen since /api/auth/** should bypass JWT filter,
+            // but handle it gracefully if it does
+            log.warn("JWT exception during OTP verification for {}: {}", request.getEmail(), e.getMessage());
+            return ResponseEntity.badRequest().body(new AuthResponse("Invalid or expired token in request. Please remove Authorization header.", false));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(new AuthResponse("Verification failed: " + e.getMessage(), false));
+            log.error("OTP verification failed for {}", request.getEmail(), e);
+            return ResponseEntity.internalServerError().body(new AuthResponse("Verification failed. Please try again later.", false));
         }
     }
 
@@ -49,10 +62,13 @@ public class AuthController {
             // Get user details
             var user = authService.getUserByEmail(request.getEmail());
             return ResponseEntity.ok(new AuthResponse("Login successful!", true, token, user.getUsername(), user.getEmail()));
+        } catch (AuthenticationException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new AuthResponse(e.getMessage(), false));
         } catch (InvalidOtpException e) {
             return ResponseEntity.badRequest().body(new AuthResponse(e.getMessage(), false));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(new AuthResponse("Login failed: " + e.getMessage(), false));
+            log.error("Login failed for {}", request.getEmail(), e);
+            return ResponseEntity.internalServerError().body(new AuthResponse("Login failed. Please try again later.", false));
         }
     }
 
@@ -64,7 +80,8 @@ public class AuthController {
         } catch (InvalidOtpException e) {
             return ResponseEntity.badRequest().body(new AuthResponse(e.getMessage(), false));
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(new AuthResponse("Failed to resend OTP: " + e.getMessage(), false));
+            log.error("Failed to resend OTP for {}", email, e);
+            return ResponseEntity.internalServerError().body(new AuthResponse("Failed to resend OTP. Please try again later.", false));
         }
     }
 }
