@@ -11,17 +11,22 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Random;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class AuthService {
+    private static final Random RANDOM = new Random();
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JavaMailSender mailSender;
@@ -83,17 +88,18 @@ public class AuthService {
 
     public String login(String email, String password) {
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new InvalidOtpException("Invalid email or password!"));
+                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
-        if (!user.isEnabled()) {
-            throw new InvalidOtpException("Account not verified! Please verify your OTP first.");
+        // Check the password BEFORE revealing whether the account is verified
+        if(!passwordEncoder.matches(password, user.getPassword())) {
+            throw new BadCredentialsException("Invalid email or password");
         }
 
-        if (!passwordEncoder.matches(password, user.getPassword())) {
-            throw new InvalidOtpException("Invalid email or password!");
+        if(!user.isEnabled()) {
+            throw new DisabledException("Account not verified! Please verify your OTP");
         }
 
-        return jwtService.generateToken(user.getUsername());
+        return jwtService.generateToken(Map.<String, Object>of("username", user.getUsername()), user.getEmail());
     }
 
     public User getUserByEmail(String email) {
@@ -117,7 +123,7 @@ public class AuthService {
     }
 
     private String generateOtp() {
-        return String.format("%06d", new Random().nextInt(1000000));
+        return String.format("%06d", RANDOM.nextInt(1_000_000));
     }
 
     private void sendOtpEmail(String to, String otp) {
